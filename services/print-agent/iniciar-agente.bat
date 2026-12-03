@@ -30,10 +30,10 @@ if not exist "%~dp0SumatraPDF.exe" (
 
 :loop
 echo [%DATE% %TIME%] Iniciando o agente de impressão...
-%NODE_EXE% agent.js
+%NODE_EXE% "%~dp0agent.js"
 
 echo.
 echo [AVISO] O processo do agente foi encerrado com código %ERRORLEVEL%.
 echo Reiniciando o agente em 5 segundos... (Pressione Ctrl+C para cancelar)
-timeout /t 5 /nobreak >nul
+ping -n 6 127.0.0.1 >nul
 goto loop
