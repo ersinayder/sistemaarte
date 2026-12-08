@@ -57,11 +57,11 @@ describe('montarNFe', () => {
     expect(infNFe.autXML).toEqual(autXML);
   });
 
-  it('inclui informacoes complementares em infAdic.infCpl quando informado', () => {
+  it('inclui informacoes complementares em infAdic.infCpl sanitizadas para o XSD da NF-e', () => {
     const { infNFe } = montarNFe({
       ordem: {
         ...ordem,
-        informacoes_complementares: 'Entrega combinada com cliente.\nPedido interno 123.',
+        informacoes_complementares: 'Entrega combinada com cliente.\nPedido interno 123.\nChave PIX — CNPJ: 07.600.718/0001-95',
       },
       itens,
       cliente,
@@ -71,8 +71,96 @@ describe('montarNFe', () => {
     });
 
     expect(infNFe.infAdic).toEqual({
-      infCpl: 'Entrega combinada com cliente.\nPedido interno 123.',
+      infCpl: 'Entrega combinada com cliente. | Pedido interno 123. | Chave PIX - CNPJ: 07.600.718/0001-95',
     });
+  });
+
+  it('posiciona autXML antes de det e valida payload completo contra o XSD oficial enviNFe_v4.00', async () => {
+    const xml2js = require('xml2js');
+    const shared = require('@nfewizard/shared');
+
+    const { infNFe } = montarNFe({
+      ordem: {
+        ...ordem,
+        pagamento: 'Pix',
+        valortotal: 180,
+        informacoes_complementares: 'Chave PIX (CNPJ): 07.600.718/0001-95\nBanco Sicoob: 756\nAgencia/Cooperativa: 3047\nConta: 1.600.167-2\nTipo: Conta corrente',
+      },
+      itens: [{
+        id: 1,
+        produto_id: 10,
+        nome: 'Troféu em Acrílico personalizado 15cm',
+        quantidade: 3,
+        preco_unitario: 60,
+        ncm: '39269090',
+        cfop: '5101',
+        csosn: '102',
+        origem_fiscal: '0',
+        unidade: 'UN',
+      }],
+      cliente: {
+        clientenome: 'EUROVILLE GWM VEICULOS E PECAS LTDA',
+        cpf: '48337247000639',
+        ie: '0044667260642',
+        cep: '35160291',
+        logradouro: 'PEDRO LINHARES GOMES',
+        c_numero: '4300',
+        bairro: 'INDUSTRIAL',
+        cidade: 'IPATINGA',
+        uf: 'MG',
+      },
+      emitente,
+      numero: 107,
+      serie: '1',
+      ambiente: 1,
+      autXML: [{ CNPJ: '12345678000195' }],
+    });
+
+    const keys = Object.keys(infNFe);
+    expect(keys.indexOf('autXML')).toBeGreaterThan(keys.indexOf('dest'));
+    expect(keys.indexOf('autXML')).toBeLessThan(keys.indexOf('det'));
+
+    infNFe.emit = { CNPJ: infNFe.emit.CNPJCPF, ...infNFe.emit };
+    delete infNFe.emit.CNPJCPF;
+    infNFe.dest = { CNPJ: infNFe.dest.CNPJCPF, ...infNFe.dest };
+    delete infNFe.dest.CNPJCPF;
+    infNFe.det = infNFe.det.map((det, idx) => ({ $: { nItem: idx + 1 }, ...det }));
+
+    const builder = new xml2js.Builder({ rootName: 'NFe', headless: true, renderOpts: { pretty: false } });
+    const nfeXml = builder.buildObject({
+      $: { xmlns: 'http://www.portalfiscal.inf.br/nfe' },
+      infNFe: { $: { versao: '4.00', Id: 'NFe31261200000000000000550010000001071000001070' }, ...infNFe },
+      Signature: {
+        $: { xmlns: 'http://www.w3.org/2000/09/xmldsig#' },
+        SignedInfo: {
+          CanonicalizationMethod: { $: { Algorithm: 'http://www.w3.org/TR/2001/REC-xml-c14n-20010315' } },
+          SignatureMethod: { $: { Algorithm: 'http://www.w3.org/2000/09/xmldsig#rsa-sha1' } },
+          Reference: {
+            $: { URI: '#NFe31261200000000000000550010000001071000001070' },
+            Transforms: {
+              Transform: [
+                { $: { Algorithm: 'http://www.w3.org/2000/09/xmldsig#enveloped-signature' } },
+                { $: { Algorithm: 'http://www.w3.org/TR/2001/REC-xml-c14n-20010315' } },
+              ],
+            },
+            DigestMethod: { $: { Algorithm: 'http://www.w3.org/2000/09/xmldsig#sha1' } },
+            DigestValue: 'AAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+          },
+        },
+        SignatureValue: 'AAAA',
+        KeyInfo: { X509Data: { X509Certificate: 'AAAA' } },
+      },
+    });
+    const enviXml = `<enviNFe versao="4.00" xmlns="http://www.portalfiscal.inf.br/nfe"><idLote>1</idLote><indSinc>1</indSinc>${nfeXml}</enviNFe>`;
+
+    const env = new shared.Environment({
+      dfe: { pathCertificado: '', senhaCertificado: '', UF: 'MG' },
+      nfe: { ambiente: 1, versaoDF: '4.00' },
+      lib: { useForSchemaValidation: 'validateSchemaJsBased' },
+    });
+    const util = new shared.Utility(env);
+    const result = await util.validateSchemaJsBased(enviXml, 'NFEAutorizacao');
+    expect(result).toMatchObject({ success: true });
   });
 
   it('dest sem CPF quando cliente nao tem CPF valido', () => {

@@ -110,6 +110,33 @@ describe('nfe communication errors', () => {
     });
   });
 
+  it('nao confunde erro XSD de infCpl contendo texto CNPJ/CPF com erro de documento do cliente', () => {
+    const err = new Error("Erro Não Identificado na Validação do XML: Element '{http://www.portalfiscal.inf.br/nfe}infCpl': [facet 'pattern'] The value 'Chave PIX CNPJ: 07.600.718/0001-95\nBanco Sicoob: 756' is not accepted by the pattern '[!-ÿ]{1}[ -ÿ]{0,}[!-ÿ]{1}|[!-ÿ]{1}'.");
+
+    expect(nfeUtils.getSefazErrorInfo(err)).toMatchObject({
+      tipo: 'validacao_xml',
+      cstat: 'xml_inf_cpl',
+    });
+  });
+
+  it('nao confunde erro XSD de produto cujo nome contem CPF, NCM ou UF com outros campos', () => {
+    const err = new Error("Erro Não Identificado na Validação do XML: Element '{http://www.portalfiscal.inf.br/nfe}xProd': [facet 'pattern'] The value 'PLACA CPF/CNPJ NCM UF ' is not accepted by the pattern '[!-ÿ]{1}[ -ÿ]{0,}[!-ÿ]{1}|[!-ÿ]{1}'.");
+
+    expect(nfeUtils.getSefazErrorInfo(err)).toMatchObject({
+      tipo: 'validacao_xml',
+      cstat: 'xml_schema',
+    });
+  });
+
+  it('classifica erro de validaDocumento da nfewizard-io como validacao_xml', () => {
+    const err = new Error('CNPJ do destinatário é inválido');
+
+    expect(nfeUtils.getSefazErrorInfo(err)).toMatchObject({
+      tipo: 'validacao_xml',
+      cstat: 'xml_documento_cliente',
+    });
+  });
+
   it('decide quando uma falha de autorizacao permite devolver a numeracao local', () => {
     expect(nfeUtils.deveDevolverNumeroNFeAposFalhaAutorizacao({
       tipo: 'validacao_xml',

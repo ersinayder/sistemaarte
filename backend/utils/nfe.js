@@ -359,17 +359,62 @@ function getSefazHttpStatus(err) {
   return match ? Number(match[1]) : null;
 }
 
+function extrairContextoSchemaXml(normalizedMessage) {
+  return String(normalizedMessage || '')
+    .replace(/(?:the\s+)?value\s+'[\s\S]*?'\s+(?:with\s+length\s*=\s*'\d+'\s+)?is\s+not/g, 'value ... is not');
+}
+
 function getSefazErrorInfo(err) {
   const rawMessage = String(err?.message || err || '');
   const normalizedMessage = semAcentos(rawMessage).toLowerCase();
+  const schemaTarget = extrairContextoSchemaXml(normalizedMessage);
   const isXmlValidationError = normalizedMessage.includes('validacao do xml') ||
     normalizedMessage.includes('cvc-') ||
     normalizedMessage.includes('facet-valid') ||
     normalizedMessage.includes('anontype');
 
   if (
-    normalizedMessage.includes('cvc-pattern-valid') &&
-    (normalizedMessage.includes('ceptendereco') || normalizedMessage.includes('[0-9]{8}'))
+    /(?:documento|cnpj|cpf)\s+do\s+destinatario\s+(?:ausente\s+ou\s+|e\s+)?invalido/.test(normalizedMessage)
+  ) {
+    return {
+      tipo: 'validacao_xml',
+      cstat: 'xml_documento_cliente',
+      mensagem: 'CPF/CNPJ do cliente esta vazio/invalido. Informe CPF com 11 digitos ou CNPJ com 14 digitos antes de emitir a NF-e.',
+    };
+  }
+
+  if (
+    /(?:documento|cnpj|cpf)\s+do\s+emitente\s+(?:ausente\s+ou\s+|e\s+)?invalido/.test(normalizedMessage)
+  ) {
+    return {
+      tipo: 'validacao_xml',
+      cstat: 'xml_documento_emitente',
+      mensagem: 'CNPJ do emitente esta vazio/invalido. Revise Configuracoes > Empresa antes de emitir a NF-e.',
+    };
+  }
+
+  if (
+    isXmlValidationError &&
+    (schemaTarget.includes('infcpl') || schemaTarget.includes('infadic'))
+  ) {
+    return {
+      tipo: 'validacao_xml',
+      cstat: 'xml_inf_cpl',
+      mensagem: 'Informacoes complementares contem quebras de linha ou caracteres invalidos para o XML da NF-e. Revise o texto antes de emitir.',
+    };
+  }
+
+  if (isXmlValidationError && schemaTarget.includes('autxml')) {
+    return {
+      tipo: 'validacao_xml',
+      cstat: 'xml_autxml',
+      mensagem: 'Configuracao de autorizados para download do XML (autXML) invalida. Revise os documentos cadastrados em Configuracoes > Fiscal.',
+    };
+  }
+
+  if (
+    schemaTarget.includes('cvc-pattern-valid') &&
+    (schemaTarget.includes('ceptendereco') || schemaTarget.includes('[0-9]{8}'))
   ) {
     return {
       tipo: 'validacao_xml',
@@ -380,7 +425,12 @@ function getSefazErrorInfo(err) {
 
   if (
     isXmlValidationError &&
-    (normalizedMessage.includes('cnpjcpf') || normalizedMessage.includes('cpf') || normalizedMessage.includes('cnpj'))
+    (
+      schemaTarget.includes('cnpjcpf') ||
+      schemaTarget.includes('tcnpj') ||
+      schemaTarget.includes('tcpf') ||
+      /\}?(?:cnpj|cpf)\b/.test(schemaTarget)
+    )
   ) {
     return {
       tipo: 'validacao_xml',
@@ -392,12 +442,9 @@ function getSefazErrorInfo(err) {
   if (
     isXmlValidationError &&
     (
-      normalizedMessage.includes('tendereco') ||
-      normalizedMessage.includes('xlgr') ||
-      normalizedMessage.includes('nro') ||
-      normalizedMessage.includes('xbairro') ||
-      normalizedMessage.includes('xmun') ||
-      normalizedMessage.includes('uf')
+      schemaTarget.includes('tendereco') ||
+      /\b(?:xlgr|nro|xbairro|xmun)\b/.test(schemaTarget) ||
+      /\}uf\b|anontype_uf/.test(schemaTarget)
     )
   ) {
     return {
@@ -407,7 +454,7 @@ function getSefazErrorInfo(err) {
     };
   }
 
-  if (isXmlValidationError && normalizedMessage.includes('ncm')) {
+  if (isXmlValidationError && /\bncm\b/.test(schemaTarget)) {
     return {
       tipo: 'validacao_xml',
       cstat: 'xml_ncm',
@@ -415,7 +462,7 @@ function getSefazErrorInfo(err) {
     };
   }
 
-  if (isXmlValidationError && normalizedMessage.includes('cfop')) {
+  if (isXmlValidationError && /\bcfop\b/.test(schemaTarget)) {
     return {
       tipo: 'validacao_xml',
       cstat: 'xml_cfop',
@@ -423,7 +470,7 @@ function getSefazErrorInfo(err) {
     };
   }
 
-  if (isXmlValidationError && (normalizedMessage.includes('csosn') || normalizedMessage.includes('cst'))) {
+  if (isXmlValidationError && (/\bcsosn\b|\bcst\b/.test(schemaTarget))) {
     return {
       tipo: 'validacao_xml',
       cstat: 'xml_tributacao_item',

@@ -49,6 +49,29 @@ function mapTpPag(pagamento) {
 const COD_MUNICIPIO_IPATINGA = '3131307';
 const MAX_INF_CPL = 5000;
 
+function sanitizarTextoXml(value, max = 120, { lineSeparator = ' ' } = {}) {
+  if (value === null || value === undefined) return '';
+  const mapeado = String(value)
+    .replace(/\u00A0/g, ' ')
+    .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
+    .replace(/[\u2013\u2014\u2015\u2212]/g, '-')
+    .replace(/\u2022/g, '-')
+    .replace(/\u2026/g, '...');
+
+  // TString do XSD da NF-e ([!-ÿ]{1}[ -ÿ]{0,}[!-ÿ]{1}|[!-ÿ]{1}) nao aceita quebras de linha, tabs ou chars > U+00FF.
+  const linhas = mapeado
+    .split(/\r\n|\r|\n/)
+    .map((linha) => linha
+      .replace(/[\u0000-\u001F\u007F-\u009F\u0100-\uFFFF]/g, ' ')
+      .replace(/[ ]{2,}/g, ' ')
+      .trim())
+    .filter(Boolean);
+
+  const joined = linhas.join(lineSeparator).replace(/[ ]{2,}/g, ' ').trim();
+  return joined.slice(0, max).trim();
+}
+
 function normalizarInformacoesComplementares(value) {
   if (value === null || value === undefined) return '';
   return String(value)
@@ -62,13 +85,13 @@ function normalizarInformacoesComplementares(value) {
 function montarEnderecoDest(cliente) {
   if (!cliente?.logradouro) return null;
   return {
-    xLgr:    (cliente.logradouro || '').toUpperCase().substring(0, 60),
-    nro:     (cliente.c_numero   || cliente.numero || 'S/N').toUpperCase().substring(0, 60),
-    xBairro: (cliente.bairro     || 'CENTRO').toUpperCase().substring(0, 60),
+    xLgr:    sanitizarTextoXml(cliente.logradouro, 60).toUpperCase(),
+    nro:     sanitizarTextoXml(cliente.c_numero || cliente.numero || 'S/N', 60).toUpperCase() || 'S/N',
+    xBairro: sanitizarTextoXml(cliente.bairro || 'CENTRO', 60).toUpperCase() || 'CENTRO',
     cMun:    cliente.cod_municipio || COD_MUNICIPIO_IPATINGA,
-    xMun:    (cliente.cidade     || 'IPATINGA').toUpperCase().substring(0, 60),
-    UF:      (cliente.uf         || 'MG').toUpperCase(),
-    CEP:     (cliente.cep        || '').replace(/\D/g, ''),
+    xMun:    sanitizarTextoXml(cliente.cidade || 'IPATINGA', 60).toUpperCase() || 'IPATINGA',
+    UF:      sanitizarTextoXml(cliente.uf || 'MG', 2).toUpperCase() || 'MG',
+    CEP:     (cliente.cep || '').replace(/\D/g, ''),
     cPais:   '1058',
     xPais:   'BRASIL',
   };
@@ -95,9 +118,10 @@ function resolverIndIEDest(documento, ie, indIEDestExplicito) {
 }
 
 function montarDest(cliente) {
-  const xNome = (cliente?.clientenome || cliente?.name || 'CONSUMIDOR FINAL').toUpperCase().substring(0, 60);
+  const xNome = sanitizarTextoXml(cliente?.clientenome || cliente?.name || 'CONSUMIDOR FINAL', 60).toUpperCase() || 'CONSUMIDOR FINAL';
   const documento = (cliente?.cpf || '').replace(/\D/g, '');
-  const ie = String(cliente?.ie || '').trim();
+  const ieRaw = String(cliente?.ie || '').trim();
+  const ieDigits = ieRaw.replace(/\D/g, '');
   const indIEDestExplicito = cliente?.ind_ie_dest ?? null;
 
   if (documento.length === 11 || documento.length === 14) {
@@ -105,11 +129,11 @@ function montarDest(cliente) {
     const endereco = montarEnderecoDest(cliente);
     if (endereco) dest.enderDest = endereco;
 
-    dest.indIEDest = resolverIndIEDest(documento, ie, indIEDestExplicito);
+    dest.indIEDest = resolverIndIEDest(documento, ieRaw, indIEDestExplicito);
 
     // Inclui IE no XML apenas quando ha contribuinte com IE (indIEDest=1)
-    if (dest.indIEDest === '1' && ie && ie.toUpperCase() !== 'ISENTO') {
-      dest.IE = ie;
+    if (dest.indIEDest === '1' && ieDigits && ieRaw.toUpperCase() !== 'ISENTO') {
+      dest.IE = ieDigits;
     }
 
     return dest;
@@ -162,18 +186,19 @@ function montarItem(item, desconto = 0) {
   const cfop  = (item.cfop || '5102').replace(/\D/g, '');
   const vDesc = Math.min(roundMoney(desconto), Number(vProd));
 
+  const uCom = sanitizarTextoXml(item.unidade || 'UN', 6).toUpperCase() || 'UN';
   const prod = {
     cProd:    String(item.produto_id || item.id || '000'),
     cEAN:     'SEM GTIN',
-    xProd:    (item.nome || 'PRODUTO').substring(0, 120).toUpperCase(),
+    xProd:    sanitizarTextoXml(item.nome || 'PRODUTO', 120).toUpperCase() || 'PRODUTO',
     NCM:      ncm,
     CFOP:     cfop,
-    uCom:     (item.unidade || 'UN').toUpperCase(),
+    uCom,
     qCom:     qtd.toFixed(4),
     vUnCom:   vUnit.toFixed(10),
     vProd,
     cEANTrib: 'SEM GTIN',
-    uTrib:    (item.unidade || 'UN').toUpperCase(),
+    uTrib:    uCom,
     qTrib:    qtd.toFixed(4),
     vUnTrib:  vUnit.toFixed(10),
     ...(vDesc > 0 ? { vDesc: vDesc.toFixed(2) } : {}),
@@ -256,21 +281,36 @@ function resolverTpAmb(ambiente) {
   return process.env.NFE_AMBIENTE === 'producao' ? 1 : 2;
 }
 
+function montarEnderecoEmit(enderEmit = {}) {
+  return {
+    ...enderEmit,
+    xLgr:    sanitizarTextoXml(enderEmit.xLgr, 60),
+    nro:     sanitizarTextoXml(enderEmit.nro || 'S/N', 60) || 'S/N',
+    xBairro: sanitizarTextoXml(enderEmit.xBairro, 60),
+    xMun:    sanitizarTextoXml(enderEmit.xMun, 60),
+    UF:      sanitizarTextoXml(enderEmit.UF, 2).toUpperCase(),
+  };
+}
+
 function montarNFe({ ordem, itens, cliente, emitente, numero, serie, ambiente, autXML }) {
   const tpAmb = resolverTpAmb(ambiente);
   const descontosItens = distribuirDesconto(itens, descontoDaOrdem(ordem, itens));
   const totais = calcularTotais(itens, descontosItens.reduce((acc, value) => acc + value, 0));
-  const infCpl = normalizarInformacoesComplementares(
-    ordem?.informacoes_complementares ?? ordem?.informacoesComplementares
+  const infCpl = sanitizarTextoXml(
+    normalizarInformacoesComplementares(
+      ordem?.informacoes_complementares ?? ordem?.informacoesComplementares
+    ),
+    MAX_INF_CPL,
+    { lineSeparator: ' | ' }
   );
 
   // emit usa CNPJCPF — a lib valida e converte para a tag CNPJ ou CPF no XML
   const emit = {
     CNPJCPF:   (emitente.CNPJ || '').replace(/\D/g, ''),
-    xNome:     emitente.xNome,
-    xFant:     emitente.xFant,
-    enderEmit: emitente.enderEmit,
-    IE:        emitente.IE,
+    xNome:     sanitizarTextoXml(emitente.xNome, 60) || 'EMITENTE',
+    xFant:     sanitizarTextoXml(emitente.xFant, 60),
+    enderEmit: montarEnderecoEmit(emitente.enderEmit),
+    IE:        String(emitente.IE || '').replace(/\D/g, ''),
     CRT:       emitente.CRT,
   };
 
@@ -298,6 +338,7 @@ function montarNFe({ ordem, itens, cliente, emitente, numero, serie, ambiente, a
     },
     emit,
     dest:   montarDest(cliente),
+    ...(Array.isArray(autXML) && autXML.length > 0 ? { autXML } : {}),
     det:    itens.map((item, index) => montarItem(item, descontosItens[index])),
     total:  totais.total,
     transp: { modFrete: '9' },
@@ -309,9 +350,6 @@ function montarNFe({ ordem, itens, cliente, emitente, numero, serie, ambiente, a
     },
   };
 
-  if (Array.isArray(autXML) && autXML.length > 0) {
-    infNFe.autXML = autXML;
-  }
   if (infCpl) {
     infNFe.infAdic = { infCpl };
   }
@@ -319,4 +357,4 @@ function montarNFe({ ordem, itens, cliente, emitente, numero, serie, ambiente, a
   return { infNFe };
 }
 
-module.exports = { mapTpPag, montarNFe, normalizarInformacoesComplementares };
+module.exports = { mapTpPag, montarNFe, normalizarInformacoesComplementares, sanitizarTextoXml };
