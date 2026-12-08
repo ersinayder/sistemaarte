@@ -484,6 +484,17 @@ Deploy:
 - Grava sentinela em `/var/www/sistemaarte/backend/.deploy-trigger`.
 - A unidade do systemd `/etc/systemd/system/deploy-trigger.path` detecta a alteração e aciona `deploy-trigger.service` para reiniciar o backend com `pm2 restart sistemaarte-backend --update-env`.
 
+Deploy direto via SSH (quando não houver runner `actions-runner` ativo no VPS):
+
+- Alias SSH local salvo em `~/.ssh/config`: `sistemaarte-vps` (`root@187.127.22.223`, chave `~/.ssh/id_ed25519`).
+- Procedimento seguro (a partir da máquina local após `npm.cmd run build` no `frontend`):
+  1. Empacotar `frontend/dist` e `backend` em `.tar.gz` excluindo `backend/node_modules`, `backend/data`, `backend/certs`, `backend/.env`, `backend/*.db*`, `backend/__tests__` e `backend/coverage`.
+  2. Enviar com `scp` para `/tmp/sistemaarte-deploy.tar.gz` em `sistemaarte-vps`.
+  3. Extrair em staging no VPS e sincronizar com `rsync -a --delete`:
+     - `frontend/dist/` -> `/var/www/sistemaarte/frontend/dist/` (com `chown -R www-data:www-data /var/www/sistemaarte/frontend/dist`)
+     - `backend/` -> `/var/www/sistemaarte/backend/` (sempre com `--exclude='node_modules' --exclude='data' --exclude='certs' --exclude='.env' --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm'`; se `backend/package*.json` mudou, rodar `cd /var/www/sistemaarte/backend && npm ci --omit=dev`).
+  4. Gravar sentinela em `/var/www/sistemaarte/backend/.deploy-trigger` (e confirmar `pm2 list` e `http://127.0.0.1:3001/api/health`).
+
 Comandos PM2 no VPS Ubuntu:
 
 ```bash
