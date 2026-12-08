@@ -349,6 +349,10 @@ function ModalAuditoriaIntegridadeFiscalFinanceira({ apontamento, onClose, canCo
     try {
       const r = await api.get(`/nfe/integridade-financeira/${apontamento.ordemId}`, { skipGlobalErrorToast: true })
       setDetalhe(r.data)
+      const lista = r.data?.apontamentos || []
+      if (lista.some(item => item.tipo === 'nfe_cancelada_os_entregue') && !lista.some(item => item.tipo === 'nfe_total_divergente')) {
+        setMotivoConciliacao('NF-e cancelada conferida manualmente; OS entregue regularizada.')
+      }
     } catch (e) {
       toast.error(e.response?.data?.erro || 'Erro ao carregar auditoria fiscal-financeira')
       setDetalhe(null)
@@ -362,7 +366,9 @@ function ModalAuditoriaIntegridadeFiscalFinanceira({ apontamento, onClose, canCo
   const ordem = detalhe?.ordem || {}
   const fiscal = detalhe?.fiscal || {}
   const apontamentos = detalhe?.apontamentos || []
-  const podeConciliar = canConciliar && apontamentos.some(item => item.tipo === 'nfe_total_divergente')
+  const podeConciliarDivergencia = canConciliar && apontamentos.some(item => item.tipo === 'nfe_total_divergente')
+  const podeConciliarCancelada = canConciliar && apontamentos.some(item => item.tipo === 'nfe_cancelada_os_entregue')
+  const podeConciliar = podeConciliarDivergencia || podeConciliarCancelada
 
   const handleConciliar = async () => {
     if (!podeConciliar) return

@@ -465,4 +465,62 @@ describe('NotasFiscais inutilizacao manual', () => {
     expect(await screen.findAllByText('OS-0654')).toHaveLength(2)
     expect(await screen.findByDisplayValue('Paroquia Sao Sebastiao')).toBeInTheDocument()
   })
+
+  it('permite conciliar localmente apontamento de nfe_cancelada_os_entregue no modal de auditoria', async () => {
+    api.get.mockImplementation((url) => {
+      if (url === '/nfe') {
+        return Promise.resolve({ data: { notas: [], meta: { ambiente: 1 } } })
+      }
+      if (url === '/nfe/integridade-financeira') {
+        return Promise.resolve({
+          data: {
+            itens: [{
+              ordemId: 780,
+              numero: 'OS-0780',
+              clienteNome: 'Alex G',
+              statusOS: 'Entregue',
+              nfeStatus: 'cancelado',
+              valorOS: 264,
+              tipo: 'nfe_cancelada_os_entregue',
+              severidade: 'aviso',
+              mensagem: 'NF-e cancelada vinculada a OS entregue. Revise se houve reemissao ou ajuste operacional.',
+            }],
+            meta: { total: 1, criticos: 0, avisos: 1 },
+          },
+        })
+      }
+      if (url === '/nfe/integridade-financeira/780') {
+        return Promise.resolve({
+          data: {
+            ordem: { id: 780, numero: 'OS-0780', clienteNome: 'Alex G', status: 'Entregue', valorTotal: 264 },
+            fiscal: { status: 'cancelado', chave: '31261007600718000195550010000003681000003680', xmlLocal: 'presente', valorNFe: 154 },
+            apontamentos: [{
+              tipo: 'nfe_cancelada_os_entregue',
+              severidade: 'aviso',
+              valorOS: 264,
+              valorNFe: 154,
+              mensagem: 'NF-e cancelada vinculada a OS entregue. Revise se houve reemissao ou ajuste operacional.',
+            }],
+            orientacao: 'Conferencia manual necessaria. Esta auditoria nao altera OS, caixa ou NF-e.',
+          },
+        })
+      }
+      return Promise.resolve({ data: {} })
+    })
+    api.post.mockResolvedValue({ data: { ok: true } })
+
+    render(<NotasFiscais />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /auditar/i }))
+    const botaoConciliar = await screen.findByRole('button', { name: /conciliar localmente/i })
+    await userEvent.click(botaoConciliar)
+
+    await waitFor(() => {
+      expect(api.post).toHaveBeenCalledWith(
+        '/nfe/integridade-financeira/780/conciliar',
+        { motivo: 'NF-e cancelada conferida manualmente; OS entregue regularizada.' },
+        { skipGlobalErrorToast: true }
+      )
+    })
+  })
 })

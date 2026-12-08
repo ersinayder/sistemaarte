@@ -598,6 +598,75 @@ describe('nfeAttemptRepository', () => {
       .toEqual({ ultimo_numero: 0 });
   });
 
+  it('reserva proximo numero livre quando numero devolvido apos falha_local ja foi ocupado por outra OS', () => {
+    const primeira = repository.reservar({
+      ordemId: 17,
+      serie: '1',
+      usuarioId: 9,
+      cstatsReutilizaveis: ['232', 'xml_documento_cliente'],
+    });
+    repository.transicionar(primeira.id, 'falha_local', {
+      cStat: 'xml_documento_cliente',
+      motivo: 'XML invalido antes da transmissao',
+    });
+    expect(repository.devolverNumero(primeira.id)).toBe(true);
+
+    const outraOrdem = repository.reservar({
+      ordemId: 18,
+      serie: '1',
+      usuarioId: 9,
+      cstatsReutilizaveis: ['232', 'xml_documento_cliente'],
+    });
+    repository.transicionar(outraOrdem.id, 'autorizado', { cStat: '100' });
+
+    const reemissao = repository.reservar({
+      ordemId: 17,
+      serie: '1',
+      usuarioId: 9,
+      cstatsReutilizaveis: ['232', 'xml_documento_cliente'],
+    });
+
+    expect(outraOrdem.numero).toBe(1);
+    expect(reemissao).toMatchObject({
+      ordemid: 17,
+      numero: 2,
+      lote: '000000002',
+      status: 'processando',
+      idempotency_key: 'emissao:17:1:2:a1',
+    });
+    expect(db.prepare('SELECT ultimo_numero FROM nfe_sequencias WHERE serie = ?').get('1'))
+      .toEqual({ ultimo_numero: 2 });
+  });
+
+  it('atualiza ultimo_numero da sequencia ao retentar imediatamente apos devolver numero de falha_local', () => {
+    const primeira = repository.reservar({
+      ordemId: 17,
+      serie: '1',
+      usuarioId: 9,
+      cstatsReutilizaveis: ['xml_documento_cliente'],
+    });
+    repository.transicionar(primeira.id, 'falha_local', { cStat: 'xml_documento_cliente' });
+    expect(repository.devolverNumero(primeira.id)).toBe(true);
+
+    const reemissao = repository.reservar({
+      ordemId: 17,
+      serie: '1',
+      usuarioId: 9,
+      cstatsReutilizaveis: ['xml_documento_cliente'],
+    });
+    const outraOrdem = repository.reservar({
+      ordemId: 18,
+      serie: '1',
+      usuarioId: 9,
+      cstatsReutilizaveis: ['xml_documento_cliente'],
+    });
+
+    expect(reemissao.numero).toBe(1);
+    expect(outraOrdem.numero).toBe(2);
+    expect(db.prepare('SELECT ultimo_numero FROM nfe_sequencias WHERE serie = ?').get('1'))
+      .toEqual({ ultimo_numero: 2 });
+  });
+
   it('persiste todos os campos do contrato publico camelCase', () => {
     const tentativa = repository.reservar({ ordemId: 17, serie: '1', usuarioId: 9 });
 

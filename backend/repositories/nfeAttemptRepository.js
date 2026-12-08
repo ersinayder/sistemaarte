@@ -182,36 +182,46 @@ function createNfeAttemptRepository(db, deps = {}) {
       VALUES (?, 0)
     `).run(serieNormalizada);
 
+    const sequenciaAtual = db.prepare(`
+      SELECT ultimo_numero
+      FROM nfe_sequencias
+      WHERE serie = ?
+    `).get(serieNormalizada);
+
     const rejeicaoReutilizavel = buscarRejeicaoReutilizavel(
       ordemId,
       serieNormalizada,
       cstatsReutilizaveis
     );
     if (rejeicaoReutilizavel) {
-      if (numeroOcupadoPorOutraOrdem({
+      const ocupadoPorOutra = numeroOcupadoPorOutraOrdem({
         ordemId,
         serie: serieNormalizada,
         numero: rejeicaoReutilizavel.numero,
-      })) {
+      });
+      const numeroDevolvidoParaSequencia =
+        rejeicaoReutilizavel.status === 'falha_local'
+        && Number(sequenciaAtual?.ultimo_numero || 0) < Number(rejeicaoReutilizavel.numero);
+
+      if (rejeicaoReutilizavel.status === 'falha_local' && (ocupadoPorOutra || numeroDevolvidoParaSequencia)) {
+        // Tentativa local nao transmitida cujo numero ja foi devolvido ou usado por outra OS:
+        // segue para reservar o proximo numero livre da sequencia.
+      } else if (ocupadoPorOutra) {
         throw repositoryError(
           409,
           'nfe_numero_rejeitado_indisponivel',
           'A numeracao rejeitada ja esta ocupada por outra NF-e. Revise a sequencia antes de reenviar.'
         );
+      } else {
+        return criarTentativaProcessando({
+          ordemId,
+          serie: serieNormalizada,
+          usuarioId,
+          numero: rejeicaoReutilizavel.numero,
+        });
       }
-      return criarTentativaProcessando({
-        ordemId,
-        serie: serieNormalizada,
-        usuarioId,
-        numero: rejeicaoReutilizavel.numero,
-      });
     }
 
-    const sequenciaAtual = db.prepare(`
-      SELECT ultimo_numero
-      FROM nfe_sequencias
-      WHERE serie = ?
-    `).get(serieNormalizada);
     if (Number(sequenciaAtual.ultimo_numero) >= 999999999) {
       throw repositoryError(409, 'nfe_sequencia_esgotada', 'A sequencia NF-e atingiu o limite de nove digitos.');
     }

@@ -52,17 +52,32 @@ function apontamentoConciliado(nota, apontamento) {
     && valoresIguais(conciliacao.valorNFe, apontamento.valorNFe);
 }
 
+const TIPOS_APONTAMENTO_CONCILIAVEIS = new Set([
+  "nfe_total_divergente",
+  "nfe_cancelada_os_entregue",
+]);
+
 function auditarNota(nota, { ignorarConciliacao = false } = {}) {
   const base = baseNota(nota);
   const statusFiscal = String(nota.nfe_status || "").toLowerCase();
 
   if (statusFiscal === "cancelado" && base.statusOS === "Entregue") {
-    return [{
+    const xmlCancelada = extrairXmlFiscal(nota.nfe_xml);
+    const valorNFeCancelada = xmlCancelada ? extrairVNF(xmlCancelada) : null;
+    const apontamento = {
       ...base,
+      ...(valorNFeCancelada !== null ? { valorNFe: valorNFeCancelada } : {}),
       tipo: "nfe_cancelada_os_entregue",
       severidade: "aviso",
       mensagem: "NF-e cancelada vinculada a OS entregue. Revise se houve reemissao ou ajuste operacional.",
-    }];
+    };
+    if (
+      !ignorarConciliacao
+      && apontamentoConciliado(nota, { ...apontamento, valorNFe: valorNFeCancelada ?? 0 })
+    ) {
+      return [];
+    }
+    return [apontamento];
   }
 
   if (statusFiscal !== "autorizado") return [];
@@ -160,9 +175,9 @@ function prepararConciliacaoIntegridadeFiscalFinanceiraNFe(nota, { motivo, userI
     return { ok: false, status: 400, erro: "Informe um motivo de conciliacao com pelo menos 10 caracteres." };
   }
 
-  const apontamento = auditarNota(nota).find((item) => item.tipo === "nfe_total_divergente");
+  const apontamento = auditarNota(nota).find((item) => TIPOS_APONTAMENTO_CONCILIAVEIS.has(item.tipo));
   if (!apontamento) {
-    return { ok: false, status: 422, erro: "Nao ha divergencia de total ativa para conciliar nesta NF-e." };
+    return { ok: false, status: 422, erro: "Nao ha apontamento ativo para conciliar nesta NF-e." };
   }
 
   return {
@@ -171,7 +186,7 @@ function prepararConciliacaoIntegridadeFiscalFinanceiraNFe(nota, { motivo, userI
       ordemId: apontamento.ordemId,
       tipo: apontamento.tipo,
       valorOS: apontamento.valorOS,
-      valorNFe: apontamento.valorNFe,
+      valorNFe: apontamento.valorNFe ?? 0,
       motivo: motivoNormalizado,
       createdBy: userId || null,
       createdAt: now(),

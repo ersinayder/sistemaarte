@@ -215,4 +215,53 @@ describe("auditarIntegridadeFiscalFinanceiraNFe", () => {
       expect.objectContaining({ tipo: "nfe_xml_ausente", severidade: "critico" }),
     ]);
   });
+
+  it("prepares and hides reconciled cancelled NFe on delivered OS", () => {
+    const nota = {
+      id: 12,
+      numero: "OS-0780",
+      clientenome: "Alex G",
+      status: "Entregue",
+      valortotal: 264,
+      nfe_status: "cancelado",
+      nfe_chave: "31261007600718000195550010000003681000003680",
+      nfe_xml: "<nfeProc><NFe><infNFe><total><ICMSTot><vNF>154.00</vNF></ICMSTot></total></infNFe></NFe></nfeProc>",
+    };
+
+    const prep = prepararConciliacaoIntegridadeFiscalFinanceiraNFe(nota, {
+      motivo: "NF-e cancelada conferida manualmente; OS entregue regularizada.",
+      userId: 1,
+      now: () => "2026-12-08T10:30:00.000Z",
+    });
+
+    expect(prep).toEqual({
+      ok: true,
+      registro: {
+        ordemId: 12,
+        tipo: "nfe_cancelada_os_entregue",
+        valorOS: 264,
+        valorNFe: 154,
+        motivo: "NF-e cancelada conferida manualmente; OS entregue regularizada.",
+        createdBy: 1,
+        createdAt: "2026-12-08T10:30:00.000Z",
+      },
+    });
+
+    const depois = auditarIntegridadeFiscalFinanceiraNFe([
+      {
+        ...nota,
+        conciliacao_tipo: prep.registro.tipo,
+        conciliacao_valor_os: prep.registro.valorOS,
+        conciliacao_valor_nfe: prep.registro.valorNFe,
+        conciliacao_motivo: prep.registro.motivo,
+        conciliacao_createdat: prep.registro.createdAt,
+        conciliacao_createdby: prep.registro.createdBy,
+      },
+    ]);
+
+    expect(depois).toEqual({
+      itens: [],
+      meta: { total: 0, criticos: 0, avisos: 0 },
+    });
+  });
 });
