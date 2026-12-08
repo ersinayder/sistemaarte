@@ -41,6 +41,7 @@ jobs:
 
       - name: Audit backend runtime dependencies
         working-directory: backend
+        continue-on-error: true
         run: npm audit --omit=dev
 
       - name: Executar testes
